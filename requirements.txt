@@ -1,6 +1,5 @@
-streamlit>=1.30
-pandas
-numpy
-scikit-learn
-xgboost
-joblib
+streamlit
+scikit-learn==x.x.x
+joblib==x.x.x
+numpy==x.x.x
+pandas==x.x.x

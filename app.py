@@ -76,6 +76,16 @@ CAT_FEATURES = ["Nutrient", "Location", "Agro_Ecological_Zone", "SOIL_TYPE", "Lo
 NUM_FEATURES = ["Rate", "Rate_frac", "Control_GY"]
 FEATURES = CAT_FEATURES + NUM_FEATURES
 
+# Test-set scores from your notebook, written as decimals (0.71 means 71%).
+# Leave a score as None if you do not have it: the app will show "Not added".
+TEST_METRICS = {
+    "Accuracy": None,
+    "Precision": None,
+    "Recall": None,
+    "F1-score": None,
+    "ROC-AUC": None,
+}
+
 
 # ----------------------------------------------------------------------------
 # Helpers
@@ -150,7 +160,26 @@ cutoff = st.sidebar.slider("Probability needed to call it 'Responsive'",
 # ----------------------------------------------------------------------------
 # Prediction
 # ----------------------------------------------------------------------------
-tab_pred, tab_scan, tab_about = st.tabs(["Prediction", "Best rate", "About the model"])
+tab_over, tab_pred, tab_rec, tab_scan, tab_perf, tab_about = st.tabs(
+    ["Overview", "Prediction", "Recommendation", "Best rate",
+     "Model performance", "About the model"])
+
+with tab_over:
+    st.subheader("Overview")
+    st.write("This dashboard estimates whether applying a fertilizer to barley "
+             "will raise grain yield by at least 10%. Choose the field and "
+             "treatment in the sidebar.")
+    o1, o2, o3, o4 = st.columns(4)
+    o1.metric("Locations", len(LOCATION_INFO))
+    o2.metric("Nutrients", len(NUTRIENT_NAMES))
+    o3.metric("Model inputs", len(FEATURES))
+    o4.metric("Model", "Random Forest")
+    st.markdown("**Trial locations**")
+    st.dataframe(pd.DataFrame([
+        {"Location": loc, "Agro-ecological zone": z, "Soil type": so,
+         "Nutrients tested": ", ".join(TYPICAL_CONTROL_GY[loc])}
+        for loc, (z, so) in LOCATION_INFO.items()
+    ]), hide_index=True)
 
 with tab_pred:
     row = make_rows(location, nutrient, [rate], control_gy)
@@ -173,6 +202,31 @@ with tab_pred:
     with st.expander("Input values sent to the model"):
         st.dataframe(row, hide_index=True)
 
+with tab_rec:
+    st.subheader(f"Recommendation for {NUTRIENT_NAMES[nutrient]} at {location}")
+    rec_prob = model.predict_proba(
+        make_rows(location, nutrient, RATES[nutrient], control_gy))[:, 1]
+    passing = [(r, p) for r, p in zip(RATES[nutrient], rec_prob) if p >= cutoff]
+
+    if passing:
+        best_rate, best_prob = passing[0]
+        st.success(f"Consider **{best_rate} kg/ha**. It is the lowest tested rate "
+                   f"predicted to be responsive (probability {best_prob:.0%}).")
+    else:
+        st.warning(f"Applying {NUTRIENT_NAMES[nutrient]} is not recommended by this "
+                   "model: no tested rate reaches the probability cut-off.")
+
+    if nutrient in ("K", "S"):
+        st.info("Low confidence: predictions for K and S are weak.")
+    if cutoff < 0.5:
+        st.info("The cut-off is below 0.50, so false 'Responsive' results are "
+                "more likely.")
+    st.markdown("""
+**Before applying fertilizer**
+- Confirm with a soil test or a local agronomist.
+- Compare the fertilizer cost with the value of the expected extra grain.
+""")
+
 with tab_scan:
     st.subheader(f"Response probability for every {nutrient} rate at {location}")
     scan = make_rows(location, nutrient, RATES[nutrient], control_gy)
@@ -194,6 +248,27 @@ with tab_scan:
     else:
         st.info("No tested rate reaches the probability cut-off, so a clear yield "
                 f"gain from {NUTRIENT_NAMES[nutrient]} is unlikely here.")
+
+with tab_perf:
+    st.subheader("Model performance")
+    st.write("Accuracy in testing was about **70-73%**.")
+    for col, (name, value) in zip(st.columns(len(TEST_METRICS)), TEST_METRICS.items()):
+        col.metric(name, "Not added" if value is None else f"{value:.1%}")
+
+    st.markdown("**Which inputs the model relies on most**")
+    names = model.named_steps["prep"].get_feature_names_out()
+    scores = model.named_steps["model"].feature_importances_
+    totals = {f: 0.0 for f in FEATURES}
+    for name, score in zip(names, scores):
+        kind, column = name.split("__", 1)
+        if kind == "num":
+            totals[column] += score
+        else:
+            # one-hot columns look like Location_Degem: add them to "Location"
+            totals[next(f for f in CAT_FEATURES if column.startswith(f + "_"))] += score
+    st.bar_chart(pd.Series(totals, name="Importance"), horizontal=True)
+    st.caption("Importance shows how much the model uses an input. It is not "
+               "accuracy, and it does not prove cause and effect.")
 
 with tab_about:
     st.markdown(f"""
